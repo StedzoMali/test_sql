@@ -52,43 +52,81 @@ SELECT id, 20000.00
 FROM front_desk;
 
 
-SELECT * FROM plata;
+WITH active_front_desk AS (
+    SELECT id, 20000.00 as default_iznos
+    FROM front_desk
+    WHERE aktiv = true
+)
 
-SELECT f.ime, f.prezime, p.iznos, p.isplata_data
-FROM front_desk f
-JOIN plata p ON f.id = p.front_id;
+CREATE TABLE job_level ( depatment_id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, 
+	 dept_ime VARCHAR(100) UNIQUE NOT NULL, poceten_iznos NUMERIC (10,2) NOT NULL 
+);
 
-INSERT INTO plata (front_id, iznos) VALUES 
-(1, 20000.00), (2, 20000.00), (3, 20000.00), 
-(4, 30000.50), (5, 29500.00), (6, 31000.75), 
-(7, 28000.00), (8, 32000.25), (9, 27500.00), 
-(10, 30500.60), (11, 29000.00), (12, 33000.45), 
-(13, 28500.00), (14, 31500.90), (15, 30000.00), 
-(16, 29800.35), (17, 34000.00), (18, 27000.15), 
-(19, 31000.00), (20, 28500.55); 
 
-SELECT id, front_id, iznos,  FROM plata;
+INSERT INTO job_level (dept_ime, poceten_iznos) VALUES
+		( 'magacin', 24000.00),
+		( 'covecki_resursi', 25000.00),
+		( 'osiguruvanje', 23000.00),
+		( 'higiena', 23000.00);
+
+INSERT INTO plata  (front_id, iznos) 
+	SELECT fd.id , jl.poceten_iznos 
+	FROM front_desk fd 
+	JOIN job_level jl ON fd.dept_ime = jl.dept_ime 
+	WHERE fd.aktiv = true
+	ON CONFLICT (front_id ) DO NOTHING;
+
+ALTER TABLE front_desk ADD COLUMN dept_ime VARCHAR (100);
+
+UPDATE front_desk SET dept_ime = (SELECT dept_ime FROM job_level ORDER BY RANDOM() + fd.id LIMIT 1)	;
 
 SELECT * FROM front_desk;
 
+WITH random_mapping AS (
+	SELECT
+	fd.id, 
+		(SELECT jl.dept_ime FROM job_level jl ORDER BY RANDOM () LIMIT 1) as assigned_dept 
+		FROM front_desk fd 
+		)
+
+UPDATE front_desk 
+SET dept_ime = random_mapping.assigned_dept FROM random_mapping WHERE front_desk.id = random_mapping.id;
+
+SELECT dept_ime, COUNT(*) 
+FROM front_desk 
+GROUP BY dept_ime;
+
+ALTER TABLE plata ADD COLUMN datum TIMESTAMP DEFAULT CURENT_TIMESTAMP;
+
+ALTER TABLE front_desk 
+ADD CONSTRAINT fk_dept_ime
+FOREIGN KEY (dept_ime) 
+REFERENCES job_level(dept_ime)
+ON UPDATE CASCADE;
+
+ALTER TABLE plata 
+ADD CONSTRAINT fk_plata_rabotnik
+FOREIGN KEY (front_id) 
+REFERENCES front_desk(id)
+ON DELETE CASCADE;
+
 SELECT * FROM plata;
 
-CREATE OR REPLACE VIEW plata_vkalkulirana AS 
-	SELECT 
-		f.id AS vraboten_id,
-		f.ime,
-		f.prezime,
-		f.aktiv, 
-		p.iznos AS osnovna_plata,
-			CASE 
-			WHEN f.aktiv = true THEN p.iznos * 0.10
-			ELSE 0 
-		END AS bonus,
-		(p.iznos +( CASE WHEN f.aktiv = true THEN p.iznos * 0.10 ELSE 0 END )) AS vkupna_plata,
-		p.isplata_data 
-	FROM front_desk f 
-	JOIN plata p ON f.id = p.front_id;
+CREATE OR REPLACE PROCEDURE isplateni_plati()
+LANGUAGE plpgsql
+AS $$ 
+BEGIN 
+    INSERT INTO plata (front_id, iznos, datum) 
+    SELECT fd.id, jl.poceten_iznos, CURRENT_TIMESTAMP 
+    FROM front_desk fd
+    JOIN job_level jl ON fd.dept_ime = jl.dept_ime 
+    WHERE fd.aktiv = TRUE 
+    ON CONFLICT (front_id, datum) DO NOTHING;
 
-	SELECT * FROM plata_vkalkulirana;
-	
+    RAISE NOTICE 'Mesecna plata generirana za %', CURRENT_DATE;
+END;
+$$;
 
+
+CALL isplateni_plati();
+	 
